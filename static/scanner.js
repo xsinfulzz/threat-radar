@@ -61,10 +61,10 @@ function renderPage({ focus = false } = {}) {
   }
   byId("scan-heading").textContent = scanKind === "url" ? "Scan URLs" : "Scan files";
   byId("scan-description").textContent = scanKind === "url"
-    ? "Check a website address with VirusTotal’s web reputation engines."
-    : "Check a file against antivirus engines through VirusTotal.";
+    ? "Check a website address against online reputation engines."
+    : "Check a file against online antivirus engines.";
   byId("intake-heading").textContent = scanKind === "url" ? "URL scanner" : "File scanner";
-  byId("scan-badge").textContent = scanKind === "url" ? "VirusTotal" : "SHA-256";
+  byId("scan-badge").textContent = scanKind === "url" ? "Reputation" : "SHA-256";
   byId("results-description").textContent = "Review the latest " + (scanKind === "url" ? "URL" : "file") + " report from this session.";
   byId("results-empty").querySelector("h2").textContent = scanKind === "url" ? "No URL results yet" : "No scan results yet";
   byId("results-empty").querySelector("p").textContent = scanKind === "url"
@@ -234,8 +234,8 @@ async function api(path, options) {
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     let reason;
-    if (response.status === 429) reason = "VirusTotal’s request limit was reached.";
-    else if (response.status === 401 || response.status === 403) reason = "VirusTotal access is unavailable.";
+    if (response.status === 429) reason = "The scan limit was reached. Wait a minute and retry.";
+    else if (response.status === 401 || response.status === 403) reason = "The online scanner is unavailable.";
     else if (response.status === 408 || response.status >= 500) reason = "The online scanner is temporarily unavailable.";
     throw new ScanServiceError(body?.error || "Server request failed (" + response.status + ").", reason);
   }
@@ -256,19 +256,19 @@ function askToUpload(file) {
 
 async function pollAnalysis(id, interval, attempts) {
   if (typeof id !== "string" || !id) {
-    throw new ScanServiceError("VirusTotal did not return a scan ID.", "VirusTotal did not return a scan ID.");
+    throw new ScanServiceError("The scan service did not return a scan ID.", "The scan service did not return a scan ID.");
   }
   for (let attempt = 0; attempt < attempts; attempt++) {
     await delay(interval);
     const result = await api("/api/analysis/" + encodeURIComponent(id), { signal: AbortSignal.timeout(12000) });
     if (result.status === "done") return result;
     if (result.status !== "pending") {
-      throw new ScanServiceError("VirusTotal returned an unexpected scan status.", "VirusTotal returned an incomplete report.");
+      throw new ScanServiceError("The scan service returned an unexpected status.", "The scan service returned an incomplete report.");
     }
   }
   throw new ScanServiceError(
     "The analysis is taking longer than expected. Try a new lookup in a minute.",
-    "VirusTotal did not finish the analysis in time.",
+    "The analysis did not finish in time.",
   );
 }
 
@@ -343,7 +343,7 @@ function runScan(file) {
       return localFileReport(file, null, "The file fingerprint could not be calculated.", false, update);
     }
     if (visibleMotion()) await delay(180);
-    update("Checking VirusTotal", 2);
+    update("Scanning", 2);
     let uploadAttempted = false;
     try {
       let result = await api("/api/lookup/" + hash, { signal: AbortSignal.timeout(12000) });
@@ -360,7 +360,7 @@ function runScan(file) {
       }
       if (result.status !== "done" || !Array.isArray(result.engines)
         || !result.engines.some(engine => engineKind(engine?.category) !== "skip")) {
-        return localFileReport(file, hash, "VirusTotal did not return a usable engine verdict.", uploadAttempted, update);
+        return localFileReport(file, hash, "The scan service did not return a usable verdict.", uploadAttempted, update);
       }
       return { result, subject: file.name, hash };
     } catch (error) {
@@ -384,14 +384,14 @@ urlForm.addEventListener("submit", event => {
   const url = urlInput.value.trim().split("#", 1)[0];
   consent.checked = false;
   void startScan("url", url, null, async update => {
-    update("Checking URL with VirusTotal", 0);
+    update("Scanning", 0);
     const first = await api("/api/url/check", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url, share: true }),
     });
     let result = first;
-    update(first.status === "pending" ? "VirusTotal is analyzing" : "Checking engine verdicts", 1);
+    update(first.status === "pending" ? "Scanning" : "Checking results", 1);
     if (first.status === "pending") result = await pollAnalysis(first.analysis_id, 16000, 12);
     return { result, subject: first.url ?? url };
   });

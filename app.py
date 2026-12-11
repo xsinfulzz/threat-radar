@@ -26,9 +26,11 @@ def vt(method, path, *, timeout=60, **kw):
 
 def vt_error(r):
     msg = {
-        401: "VirusTotal rejected the API key. Check VT_API_KEY in .env.",
-        429: "VirusTotal rate limit reached. Free keys allow 4 requests per minute; wait a minute and retry.",
-    }.get(r.status_code, f"VirusTotal returned an error ({r.status_code}).")
+        401: "The scan service is not configured correctly.",
+        429: "The scan limit was reached. Wait a minute and retry.",
+    }.get(r.status_code, f"The scan service returned an error ({r.status_code}).")
+    if r.status_code == 401:
+        app.logger.warning("The scan provider rejected the API key. Check VT_API_KEY in .env.")
     return jsonify(error=msg), (r.status_code if r.status_code in (401, 429) else 502)
 
 
@@ -55,17 +57,23 @@ def runtime_error(e):
 
 @app.errorhandler(requests.RequestException)
 def network_error(e):
-    return jsonify(error="Could not reach VirusTotal. Check your internet connection."), 502
+    return jsonify(error="Could not reach the online scanner. Check your internet connection."), 502
 
 
 @app.errorhandler(413)
 def too_big(e):
-    return jsonify(error="File is over 650 MB, the VirusTotal maximum."), 413
+    return jsonify(error="File is over 650 MB, the maximum size."), 413
 
 
 @app.get("/")
 def index():
     return send_from_directory("static", "index.html")
+
+
+@app.get("/healthz")
+def healthz():
+    """Deployment health check. Does not touch the scan provider."""
+    return jsonify(status="ok"), 200
 
 
 @app.get("/api/lookup/<sha256>")
@@ -149,7 +157,7 @@ def check_url():
     except (UnicodeError, ValueError):
         return jsonify(error="The URL request could not be read."), 400
     if not isinstance(body, dict) or body.get("share") is not True:
-        return jsonify(error="Confirm sharing the address with VirusTotal first."), 400
+        return jsonify(error="Confirm sharing the address before checking it."), 400
     try:
         url = public_web_url(body.get("url"))
     except (ValueError, UnicodeError):
@@ -171,7 +179,7 @@ def check_url():
         return vt_error(submitted)
     analysis_id = submitted.json()["data"]["id"]
     if not valid_analysis_id(analysis_id):
-        return jsonify(error="VirusTotal did not return a usable analysis ID."), 502
+        return jsonify(error="The scanner did not return a usable analysis ID."), 502
     return jsonify(status="pending", analysis_id=analysis_id, url=url)
 
 
@@ -193,4 +201,4 @@ def analysis(analysis_id):
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    app.run(debug=os.getenv("FLASK_DEBUG") == "1", port=int(os.getenv("PORT", "5000")))
